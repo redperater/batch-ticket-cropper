@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
@@ -430,10 +431,72 @@ def projection_box_from_mask(
     return left, top, right, bottom
 
 
+def detect_opencv_contour(
+    image: Image.Image,
+    options: CropOptions,
+) -> CropDetection | None:
+    """Return a crop for a clear four-sided ticket, otherwise defer to mask detection."""
+    rgb = np.asarray(image.convert("RGB"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 30, 90)
+    kernel = np.ones((5, 5), dtype=np.uint8)
+    closed_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
+
+    contours, _ = cv2.findContours(closed_edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    width, height = image.size
+    image_area = width * height
+    min_contour_area = image_area * max(options.min_area, 0.03)
+    best_contour: np.ndarray | None = None
+    best_area = 0.0
+
+    for contour in contours:
+        area = float(cv2.contourArea(contour))
+        if area < min_contour_area:
+            continue
+
+        perimeter = cv2.arcLength(contour, True)
+        if perimeter <= 0:
+            continue
+        corners = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
+        if len(corners) != 4 or not cv2.isContourConvex(corners):
+            continue
+
+        left, top, box_width, box_height = cv2.boundingRect(corners)
+        if box_width < width * 0.12 or box_height < height * 0.12:
+            continue
+        if box_width > width * 0.96 and box_height > height * 0.96:
+            continue
+
+        if area > best_area:
+            best_contour = corners
+            best_area = area
+
+    if best_contour is None:
+        return None
+
+    left, top, box_width, box_height = cv2.boundingRect(best_contour)
+    contour_mask = np.zeros_like(gray)
+    cv2.drawContours(contour_mask, [best_contour], -1, 255, thickness=cv2.FILLED)
+    return CropDetection(
+        box=padded_box(
+            (left, top, left + box_width, top + box_height),
+            image.size,
+            options.padding,
+        ),
+        mask=Image.fromarray(contour_mask, mode="L"),
+        method="opencv-contour",
+    )
+
+
 def detect_crop_region(
     image: Image.Image,
     options: CropOptions,
 ) -> CropDetection | None:
+    contour_detection = detect_opencv_contour(image, options)
+    if contour_detection is not None:
+        return contour_detection
+
     surface_mask, surface_fraction, edge_margin = build_surface_mask(image)
     surface_box = projection_box_from_mask(surface_mask, edge_margin)
     if surface_box is not None and surface_fraction >= options.min_area:

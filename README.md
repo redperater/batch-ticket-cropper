@@ -18,6 +18,19 @@ when the printed ticket content is clear. If a white ticket is on a white
 background with no visible edge, the script will crop around the printed content
 plus padding rather than magically finding invisible paper edges.
 
+### Detection order
+
+The cropper uses the first reliable signal it finds:
+
+1. A clear, convex four-sided ticket boundary detected with OpenCV.
+2. A ticket surface distinct from the scanner bed.
+3. The printed foreground content as a conservative fallback.
+
+OpenCV contour detection is intentionally selective. It does not try to infer
+an invisible edge or transform the ticket's perspective; when no trustworthy
+quadrilateral is present, the existing surface and foreground methods remain in
+control.
+
 ## Setup
 
 Install the dependencies:

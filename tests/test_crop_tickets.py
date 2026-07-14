@@ -40,6 +40,17 @@ def make_offcenter_trip_ticket_scan(path: Path) -> None:
     canvas.save(path, quality=95)
 
 
+def make_perspective_ticket_scan(path: Path) -> None:
+    canvas = Image.new("RGB", (1200, 900), (247, 247, 244))
+    draw = ImageDraw.Draw(canvas)
+    ticket = [(240, 170), (960, 110), (1010, 720), (180, 770)]
+    draw.polygon(ticket, fill=(220, 222, 215), outline=(65, 65, 62), width=6)
+    draw.text((490, 270), "AUDIT TRIP TICKET", fill=(30, 30, 30))
+    draw.text((500, 340), "Reference: 001234", fill=(30, 30, 30))
+    draw.line((390, 450, 850, 420), fill=(45, 45, 45), width=3)
+    canvas.save(path, quality=95)
+
+
 class CropTicketsTests(unittest.TestCase):
     def test_run_batch_crops_straight_and_crooked_scans(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -99,6 +110,26 @@ class CropTicketsTests(unittest.TestCase):
                 top_values = list(top_row.tobytes())
             dark_fraction = sum(1 for value in top_values if value < 35) / len(top_values)
             self.assertLess(dark_fraction, 0.006)
+
+    def test_run_batch_uses_opencv_contour_for_perspective_ticket(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            input_dir = root / "scans"
+            output_dir = root / "cropped"
+            input_dir.mkdir()
+            make_perspective_ticket_scan(input_dir / "perspective.jpg")
+
+            results = run_batch(
+                CropOptions(
+                    input=input_dir,
+                    output=output_dir,
+                    overwrite=True,
+                )
+            )
+
+            self.assertEqual(results[0].status, "ok")
+            self.assertIn("opencv-contour", results[0].message)
+            self.assertTrue((output_dir / "perspective_cropped.jpg").exists())
 
     def test_run_batch_mirrors_input_subfolders(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
